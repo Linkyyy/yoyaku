@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>球约 YOYAKU · 球场预约</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a class="logo" href="/"
+          ><svg viewBox="0 0 48 48" width="42" fill="#ff6026">
+            <circle cx="25" cy="23" r="21" />
+            <path
+              d="M7 14Q22 24 20 45M13 6Q33 17 32 42M3 34Q15 11 45 15"
+              stroke="white"
+              stroke-width="3"
+              fill="none"
+            /></svg
+          >球约 <em>YOYAKU</em></a
+        >
+        <button class="current" onclick="resetList()">找球场</button
+        ><button onclick="orders()">我的预约</button
+        ><button onclick="favorites()">我的收藏</button
+        ><button class="join" onclick="join()">
+          <i data-lucide="store"></i>场馆入驻
+        </button>
+      </nav>
+    </header>
+    <main>
+      <section class="hero">
+        <div>
+          <h1>好球场，<span>随时约！</span></h1>
+          <p>发现身边的运动场馆，轻松预订心仪时段</p>
+          <div class="tools">
+            <label class="search"
+              ><i data-lucide="search"></i
+              ><input
+                id="query"
+                placeholder="搜索场馆名称、城市或地址"
+                type="search"
+                oninput="render()" /></label
+            ><button class="primary" onclick="scan()">
+              <i data-lucide="scan-line"></i>扫码预约
+            </button>
+          </div>
+        </div>
+      </section>
+      <div class="row categories" id="sports"></div>
+      <section class="row heading">
+        <h2 id="title"></h2>
+        <div class="row filters">
+          <label
+            ><i data-lucide="calendar-days"></i
+            ><select
+              id="date"
+              aria-label="预约日期"
+              onchange="render()"
+            ></select></label
+          ><label
+            ><i data-lucide="arrow-up-down"></i
+            ><select id="sort" aria-label="排序" onchange="render()">
+              <option>默认排序</option>
+              <option>价格从低到高</option>
+              <option>价格从高到低</option>
+            </select></label
+          >
+        </div>
+      </section>
+      <div id="list"></div>
+      <footer>
+        球约 YOYAKU　·　北京时间　·　到场付款
+        <button onclick="manage()">场馆管理</button>
+      </footer>
+    </main>
+    <dialog id="modal"></dialog>
+    <div id="toast" hidden></div>
+    <script src="/icons.js"></script>
+    <script src="/scan.js"></script>
+    <script src="/art.js"></script>
+    <script src="/app.js"></script>
+  </body>
+</html>

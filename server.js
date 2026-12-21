@@ -1,32 +1,7 @@
 import express from "express";
-import { DatabaseSync } from "node:sqlite";
 import { randomBytes, createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
 import QRCode from "qrcode";
-mkdirSync("data", { recursive: true });
-const db = new DatabaseSync(process.env.DB_FILE || "data/court.db");
-db.exec(`
-PRAGMA busy_timeout=5000;
-CREATE TABLE IF NOT EXISTS venue(id INTEGER PRIMARY KEY,name TEXT,address TEXT,sport TEXT,price INTEGER,courts INTEGER,opens INTEGER,closes INTEGER,manager TEXT,active INTEGER DEFAULT 1);
-CREATE TABLE IF NOT EXISTS booking(id INTEGER PRIMARY KEY,venue INTEGER,day TEXT,hour INTEGER,court INTEGER,guest TEXT,phone TEXT,owner TEXT, UNIQUE(venue,day,hour,court));
-`);
-const insert = db.prepare(
-  "INSERT INTO venue(name,address,sport,price,courts,opens,closes,manager) VALUES (?,?,?,?,?,?,?,?)",
-);
-if (
-  process.env.DEMO !== "0" &&
-  !db.prepare("SELECT id FROM venue LIMIT 1").get()
-) {
-  for (const row of [
-    ["飞羽羽毛球中心", "上海 · 徐汇区 漕溪北路88号", "羽毛球", 68, 8],
-    ["燃点篮球公园", "上海 · 杨浦区 大学路108号", "篮球", 120, 4],
-    ["旋风乒乓球馆", "上海 · 静安区 南京西路268号", "乒乓球", 35, 12],
-    ["绿洲网球俱乐部", "上海 · 浦东新区 锦绣路98号", "网球", 90, 6],
-    ["星野足球场", "上海 · 闵行区 申长路66号", "足球", 180, 3],
-    ["云端羽毛球馆", "上海 · 长宁区 仙霞路56号", "羽毛球", 55, 10],
-  ])
-    insert.run(...row, 7, 23, null);
-}
+import { query, insertVenue } from "./database.js";
 const app = express();
 app.disable("x-powered-by");
 app.use(express.static("public"));
@@ -67,32 +42,27 @@ app.use("/api", express.json({ limit: "8kb" }), (req, res, next) => {
   req.owner = hash(token);
   next();
 });
-app.get("/api/home", (req, res) => {
-  res.json({
-    venues: db
-      .prepare(
-        "SELECT " +
-          fields +
-          ", manager IS NULL AS demo FROM venue WHERE active=1 ORDER BY manager IS NULL,id",
-      )
-      .all(),
-    now: dateAt().slice(0, 16),
-    used: db
-      .prepare(
-        "SELECT venue,day,hour,count(*) AS n FROM booking WHERE day>=? GROUP BY venue,day,hour",
-      )
-      .all(dateAt().slice(0, 10)),
-    bookings: db
-      .prepare(
-        "SELECT b.id,v.name,v.address,v.price,b.day,b.hour,b.court FROM booking b JOIN venue v ON b.venue=v.id WHERE owner=? ORDER BY day,hour",
-      )
-      .all(req.owner),
-  });
+app.get("/api/home", async (req, res) => {
+  const now = dateAt().slice(0, 16);
+  const [venues, used, bookings] = await Promise.all([
+    query(
+      `SELECT ${fields}, manager IS NULL AS demo FROM venue WHERE active=1 ORDER BY manager IS NULL,id`,
+    ),
+    query(
+      "SELECT venue,day,hour,CAST(count(*) AS INTEGER) AS n FROM booking WHERE day>=? GROUP BY venue,day,hour",
+      now.slice(0, 10),
+    ),
+    query(
+      "SELECT b.id,v.name,v.address,v.price,b.day,b.hour,b.court FROM booking b JOIN venue v ON b.venue=v.id WHERE owner=? ORDER BY day,hour",
+      req.owner,
+    ),
+  ]);
+  res.json({ venues, now, used, bookings });
 });
 const valid = (s, max) =>
   typeof s === "string" && s.trim() && s.length <= max && !/[<>]/.test(s);
 const within = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
-app.post("/api/venues", (req, res) => {
+app.post("/api/venues", async (req, res) => {
   const { name, address, sport, price, courts, opens, closes } = req.body;
   if (
     !valid(name, 40) ||
@@ -107,7 +77,8 @@ app.post("/api/venues", (req, res) => {
   )
     return bad(res, "请检查场馆资料和营业时间");
   const code = key();
-  const id = insert.run(
+  const [{ id }] = await query(
+    insertVenue,
     name.trim(),
     address.trim(),
     sport,
@@ -116,45 +87,42 @@ app.post("/api/venues", (req, res) => {
     opens,
     closes,
     hash(code),
-  ).lastInsertRowid;
+  );
   res.json({ code, id });
 });
-app.post("/api/manage", (req, res) => {
+app.post("/api/manage", async (req, res) => {
   const { code, toggle } = req.body;
-  const venue =
-    typeof code === "string" &&
-    db
-      .prepare("SELECT " + fields + " FROM venue WHERE manager=?")
-      .get(hash(code));
+  if (typeof code !== "string" || code.length !== 48)
+    return bad(res, "场馆管理码无效");
+  const [venue] = await query(
+    toggle === true
+      ? `UPDATE venue SET active=1-active WHERE manager=? RETURNING ${fields}`
+      : `SELECT ${fields} FROM venue WHERE manager=?`,
+    hash(code),
+  );
   if (!venue) return bad(res, "场馆管理码无效");
-  if (toggle === true) {
-    venue.active = 1 - venue.active;
-    db.prepare("UPDATE venue SET active=? WHERE id=?").run(
-      venue.active,
-      venue.id,
-    );
-  }
   res.json({
     venue,
-    orders: db
-      .prepare(
-        "SELECT guest,phone,day,hour,court FROM booking WHERE venue=? ORDER BY day,hour",
-      )
-      .all(venue.id),
+    orders: await query(
+      "SELECT guest,phone,day,hour,court FROM booking WHERE venue=? ORDER BY day,hour",
+      venue.id,
+    ),
   });
 });
-app.get("/api/slots/:id/:day", (req, res) => {
+app.get("/api/slots/:id/:day", async (req, res) => {
+  if (!/^\d{1,9}$/.test(req.params.id)) return bad(res, "场馆编号无效");
   res.json(
-    db
-      .prepare("SELECT hour,court FROM booking WHERE venue=? AND day=?")
-      .all(req.params.id, req.params.day),
+    await query(
+      "SELECT hour,court FROM booking WHERE venue=? AND day=?",
+      req.params.id,
+      req.params.day,
+    ),
   );
 });
-app.post("/api/book", (req, res) => {
+app.post("/api/book", async (req, res) => {
   const { venue, day, hour, court, guest, phone } = req.body;
-  const v =
-    Number.isInteger(venue) &&
-    db.prepare("SELECT * FROM venue WHERE id=? AND active=1").get(venue);
+  if (!within(venue, 1, 2147483647)) return bad(res, "场馆编号无效");
+  const [v] = await query("SELECT * FROM venue WHERE id=? AND active=1", venue);
   if (
     !v ||
     !within(court, 1, v.courts) ||
@@ -171,23 +139,34 @@ app.post("/api/book", (req, res) => {
     !/^1\d{10}$/.test(phone)
   )
     return bad(res, "请填写姓名和11位手机号");
-  const result = db
-    .prepare(
-      "INSERT OR IGNORE INTO booking(venue,day,hour,court,guest,phone,owner) VALUES(?,?,?,?,?,?,?)",
-    )
-    .run(venue, day, hour, court, guest, phone, req.owner);
-  if (!result.changes) return bad(res, "该时段已被预约，请重新选择");
-  res.json({ id: result.lastInsertRowid });
+  const [result] = await query(
+    `INSERT INTO booking(venue,day,hour,court,guest,phone,owner)
+     SELECT id,?,?,?,?,?,? FROM venue WHERE id=? AND active=1
+     ON CONFLICT(venue,day,hour,court) DO NOTHING RETURNING id`,
+    day,
+    hour,
+    court,
+    guest,
+    phone,
+    req.owner,
+    venue,
+  );
+  if (!result) return bad(res, "该时段已不可预约，请重新选择");
+  res.json(result);
 });
-app.post("/api/cancel", (req, res) => {
+app.post("/api/cancel", async (req, res) => {
   const id = req.body.id;
-  const b =
-    Number.isInteger(id) &&
-    db
-      .prepare("SELECT * FROM booking WHERE id=? AND owner=?")
-      .get(id, req.owner);
-  if (!b || past(b.day, b.hour)) return bad(res, "预约不存在或已经开始");
-  db.prepare("DELETE FROM booking WHERE id=?").run(id);
+  if (!within(id, 1, 2147483647)) return bad(res, "预约不存在");
+  const now = dateAt();
+  const [result] = await query(
+    "DELETE FROM booking WHERE id=? AND owner=? AND (day>? OR (day=? AND hour>?)) RETURNING id",
+    id,
+    req.owner,
+    now.slice(0, 10),
+    now.slice(0, 10),
+    Number(now.slice(11, 13)),
+  );
+  if (!result) return bad(res, "预约不存在或已经开始");
   res.json({ ok: true });
 });
 app.get("/api/qr/:id", async (req, res) => {
@@ -198,16 +177,16 @@ app.get("/api/qr/:id", async (req, res) => {
     !/^https?:\/\/[\w.\-:]+$/.test(origin)
   )
     return bad(res, "网址无效");
-  res
-    .type("png")
-    .send(
-      await QRCode.toBuffer(origin + "/?venue=" + req.params.id, {
-        width: 640,
-      }),
-    );
+  res.type("png").send(
+    await QRCode.toBuffer(origin + "/?venue=" + req.params.id, {
+      width: 640,
+    }),
+  );
 });
 app.use((err, req, res, next) => {
-  res.status(400).json({ error: "请求处理失败" });
+  if (err.status === 400 || err.status === 413) return bad(res, "请求格式错误");
+  console.error("Request failed", err.code || err.name);
+  res.status(503).json({ error: "预约服务暂不可用，请检查数据库连接" });
 });
 export default app;
 if (import.meta.main)

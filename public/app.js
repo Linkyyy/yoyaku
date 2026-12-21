@@ -394,7 +394,12 @@ async function scan() {
     }
   }
 }
-load().then(() => {
-  const id = new URLSearchParams(location.search).get("venue");
-  if (id) book(+id);
-});
+load()
+  .then(() => {
+    const id = new URLSearchParams(location.search).get("venue");
+    if (id) book(+id);
+  })
+  .catch(() => {
+    $("list").innerHTML =
+      '<div class="empty"><p>暂时无法连接预约服务，请稍后重试。</p><button class="link" style="margin:auto" onclick="location.reload()">重新加载</button></div>';
+  });

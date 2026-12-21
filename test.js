@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import jsQR from "jsqr";
 import { PNG } from "pngjs";
+// Never use a deployment database for tests.
+delete process.env.VERCEL;
+delete process.env.POSTGRES_URL;
+delete process.env.DATABASE_URL;
+if (process.env.TEST_DATABASE_URL)
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.DB_FILE = ":memory:";
 process.env.DEMO = "0";
 delete process.env.PUBLIC_URL;

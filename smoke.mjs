@@ -1,7 +1,14 @@
 import { chromium } from "playwright-core";
 import assert from "node:assert/strict";
+// Never use a deployment database for tests.
+delete process.env.VERCEL;
+delete process.env.POSTGRES_URL;
+delete process.env.DATABASE_URL;
+if (process.env.TEST_DATABASE_URL)
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.DB_FILE = ":memory:";
 delete process.env.PUBLIC_URL;
+process.env.DEMO = "1";
 const { default: app } = await import("./server.js");
 const server = app.listen(0, "127.0.0.1");
 await new Promise((resolve) => server.once("listening", resolve));
@@ -50,7 +57,8 @@ try {
   p.on("dialog", (d) => d.accept());
   await click("取消预约");
   await p.getByText("暂无预约").waitFor();
-  await p.goto(origin + "/?venue=1");
+  const venueId = new URL(src, origin).pathname.split("/").pop();
+  await p.goto(origin + "/?venue=" + venueId);
   await p.waitForSelector("#reserve");
   assert.deepEqual(errors, []);
   console.log("移动端入驻、扫码、预约、管理、取消和直达链接验证通过");
